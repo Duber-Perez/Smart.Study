@@ -29,7 +29,9 @@
       exams: [],
       pendingTasks: [],
       taskIdCounter: 0,
-      gradeIdCounter: 0
+      gradeIdCounter: 0,
+      subjects: [],
+      subjectIdCounter: 0
     };
   }
 
@@ -95,11 +97,14 @@
       const data = snap.data() || {};
       return {
         email: data.email || '',
+        name: data.name || '',
         career: data.career || '',
         semester: data.semester || '',
         subjects: Array.isArray(data.subjects) ? data.subjects : [],
         academicGoal: data.academicGoal || '',
         studyPreference: data.studyPreference || '',
+        targetGrade: data.targetGrade || 4.0,
+        profilePhoto: data.profilePhoto || null,
         registroCompleto: !!data.registroCompleto,
         lastProfileUpdate: data.lastProfileUpdate || null
       };
@@ -109,11 +114,14 @@
   function saveUserProfile(uid, profile){
     if(!init()) return Promise.reject(new Error('Firebase no está configurado.'));
     return db.collection('users').doc(uid).set({
+      name: profile?.name || '',
       career: profile?.career || '',
       semester: profile?.semester || '',
       subjects: profile?.subjects || [],
       academicGoal: profile?.academicGoal || '',
       studyPreference: profile?.studyPreference || '',
+      targetGrade: profile?.targetGrade || 4.0,
+      profilePhoto: profile?.profilePhoto || null,
       registroCompleto: true,
       lastProfileUpdate: firebase.firestore.FieldValue.serverTimestamp(),
       updatedAt: firebase.firestore.FieldValue.serverTimestamp()
@@ -124,6 +132,32 @@
     return db.collection('users').doc(uid).collection('appdata').doc(APP_DATA_DOC);
   }
 
+  function getTasksRef(uid){
+    return db.collection('users').doc(uid).collection('tasks');
+  }
+
+  function taskDocPayload(task){
+    return {
+      name: task.name || '',
+      subject: task.subject || '',
+      deadline: task.deadline || '',
+      type: task.type || 'tarea',
+      priority: task.priority || 'media',
+      status: task.status || 'pending',
+      createdAt: task.createdAt || new Date().toISOString(),
+      updatedAt: firebase.firestore.FieldValue.serverTimestamp()
+    };
+  }
+
+  function parseTaskIdCounter(tasks){
+    let counter = 0;
+    (tasks || []).forEach(task => {
+      const n = parseInt(String(task.id).replace('task-', ''), 10);
+      if(!isNaN(n) && n >= counter) counter = n + 1;
+    });
+    return counter;
+  }
+
   function loadAppData(uid){
     if(!init()) return Promise.resolve(emptyAppData());
     return getAppDataRef(uid).get().then(snap => {
@@ -131,11 +165,12 @@
       const data = snap.data();
       return {
         grades: data.grades || [],
-        tasks: data.tasks || [],
+        tasks: [],
         exams: data.exams || [],
         pendingTasks: data.pendingTasks || [],
-        taskIdCounter: data.taskIdCounter || 0,
-        gradeIdCounter: data.gradeIdCounter || 0
+        taskIdCounter: 0,
+        gradeIdCounter: data.gradeIdCounter || 0,
+        legacyTasks: data.tasks || []
       };
     });
   }
@@ -144,13 +179,70 @@
     if(!init()) return Promise.reject(new Error('Firebase no está configurado.'));
     return getAppDataRef(uid).set({
       grades: data.grades || [],
-      tasks: data.tasks || [],
       exams: data.exams || [],
       pendingTasks: data.pendingTasks || [],
-      taskIdCounter: data.taskIdCounter || 0,
       gradeIdCounter: data.gradeIdCounter || 0,
       updatedAt: firebase.firestore.FieldValue.serverTimestamp()
     }, { merge: true });
+  }
+
+  function loadTasks(uid){
+    if(!init()) return Promise.resolve({ tasks: [], taskIdCounter: 0 });
+    return getTasksRef(uid).get().then(snap => {
+      const tasks = [];
+      snap.forEach(doc => {
+        const data = doc.data() || {};
+        tasks.push({
+          id: doc.id,
+          name: data.name || '',
+          subject: data.subject || '',
+          deadline: data.deadline || '',
+          type: data.type || 'tarea',
+          priority: data.priority || 'media',
+          status: data.status || 'pending',
+          createdAt: data.createdAt || ''
+        });
+      });
+      return { tasks, taskIdCounter: parseTaskIdCounter(tasks) };
+    });
+  }
+
+  function saveTask(uid, task){
+    if(!init()) return Promise.reject(new Error('Firebase no está configurado.'));
+    return getTasksRef(uid).doc(task.id).set(taskDocPayload(task), { merge: true });
+  }
+
+  function deleteTask(uid, taskId){
+    if(!init()) return Promise.reject(new Error('Firebase no está configurado.'));
+    return getTasksRef(uid).doc(taskId).delete();
+  }
+
+  function deleteAllTasks(uid){
+    if(!init()) return Promise.reject(new Error('Firebase no está configurado.'));
+    return getTasksRef(uid).get().then(snap => {
+      if(snap.empty) return;
+      const batch = db.batch();
+      snap.forEach(doc => batch.delete(doc.ref));
+      return batch.commit();
+    });
+  }
+
+  function migrateTasks(uid, tasks){
+    if(!init() || !tasks?.length) return Promise.resolve();
+    const batch = db.batch();
+    tasks.forEach(task => {
+      if(!task?.id) return;
+      batch.set(getTasksRef(uid).doc(task.id), taskDocPayload(task), { merge: true });
+    });
+    return batch.commit().then(() => cleanLegacyTasksFromAppData(uid));
+  }
+
+  function cleanLegacyTasksFromAppData(uid){
+    if(!init()) return Promise.resolve();
+    return getAppDataRef(uid).update({
+      tasks: firebase.firestore.FieldValue.delete(),
+      taskIdCounter: firebase.firestore.FieldValue.delete()
+    }).catch(() => Promise.resolve());
   }
 
   window.SmartStudyDB = {
@@ -166,6 +258,11 @@
     loadUserProfile,
     saveUserProfile,
     loadAppData,
-    saveAppData
+    saveAppData,
+    loadTasks,
+    saveTask,
+    deleteTask,
+    deleteAllTasks,
+    migrateTasks
   };
 })();

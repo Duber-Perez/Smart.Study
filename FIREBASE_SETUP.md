@@ -40,8 +40,9 @@
 ## Estructura en Firestore
 
 ```
-users/{uid}                    → perfil (email, carrera)
-users/{uid}/appdata/main       → notas, tareas, exámenes, pendientes
+users/{uid}                    → perfil y registro (email, carrera, semestre)
+users/{uid}/tasks/{taskId}     → cada tarea en su propio documento
+users/{uid}/appdata/main       → notas y datos académicos (sin tareas)
 ```
 
 ## Sin Firebase configurado
